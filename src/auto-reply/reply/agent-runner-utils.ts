@@ -30,10 +30,12 @@ export function buildThreadingToolContext(params: {
   const provider = normalizeChannelId(rawProvider) ?? normalizeAnyChannelId(rawProvider);
   // Fallback for unrecognized/plugin channels (e.g., BlueBubbles before plugin registry init)
   const dock = provider ? getChannelDock(provider) : undefined;
+  const currentMessageId = sessionCtx.MessageSidFull ?? sessionCtx.MessageSid;
   if (!dock?.threading?.buildToolContext) {
     return {
       currentChannelId: sessionCtx.To?.trim() || undefined,
       currentChannelProvider: provider ?? (rawProvider as ChannelId),
+      currentMessageId,
       hasRepliedRef,
     };
   }
@@ -55,6 +57,7 @@ export function buildThreadingToolContext(params: {
   return {
     ...context,
     currentChannelProvider: provider!, // guaranteed non-null since dock exists
+    currentMessageId: context.currentMessageId ?? currentMessageId,
   };
 }
 

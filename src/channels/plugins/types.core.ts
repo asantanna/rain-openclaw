@@ -246,6 +246,8 @@ export type ChannelThreadingContext = {
 export type ChannelThreadingToolContext = {
   currentChannelId?: string;
   currentChannelProvider?: ChannelId;
+  /** Id of the message that triggered this turn; used to target reactions. */
+  currentMessageId?: string;
   currentThreadTs?: string;
   replyToMode?: "off" | "first" | "all";
   hasRepliedRef?: { value: boolean };

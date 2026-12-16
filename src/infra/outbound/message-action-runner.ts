@@ -1038,6 +1038,19 @@ export async function runMessageAction(
     return handleBroadcastAction(input, params);
   }
 
+  // Reactions target a specific message, but agents are not given message ids in
+  // their prompt — left to supply one they fabricate a plausible-but-wrong id and
+  // the provider rejects it ("message to react not found"). React is non-destructive
+  // and the overwhelming case is reacting to the message that triggered the turn, so
+  // always target that message when we know it, ignoring any id the model guessed.
+  // (Deliberately NOT applied to destructive delete/edit, which must keep an explicit id.)
+  if (action === "react") {
+    const triggeringMessageId = input.toolContext?.currentMessageId?.trim();
+    if (triggeringMessageId) {
+      params.messageId = triggeringMessageId;
+    }
+  }
+
   const explicitTarget = typeof params.target === "string" ? params.target.trim() : "";
   const hasLegacyTarget =
     (typeof params.to === "string" && params.to.trim().length > 0) ||

@@ -138,6 +138,8 @@ export function createOpenClawCodingTools(options?: {
   modelAuthMode?: ModelAuthMode;
   /** Current channel ID for auto-threading (Slack). */
   currentChannelId?: string;
+  /** Id of the message that triggered this turn; used to target reactions. */
+  currentMessageId?: string;
   /** Current thread timestamp for auto-threading (Slack). */
   currentThreadTs?: string;
   /** Group id for channel-level tool policy resolution. */
@@ -371,6 +373,7 @@ export function createOpenClawCodingTools(options?: {
         subagentPolicy,
       ]),
       currentChannelId: options?.currentChannelId,
+      currentMessageId: options?.currentMessageId,
       currentThreadTs: options?.currentThreadTs,
       replyToMode: options?.replyToMode,
       hasRepliedRef: options?.hasRepliedRef,

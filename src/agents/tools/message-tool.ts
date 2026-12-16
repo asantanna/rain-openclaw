@@ -116,7 +116,13 @@ function buildSendSchema(options: { includeButtons: boolean; includeCards: boole
 
 function buildReactionSchema() {
   return {
-    messageId: Type.Optional(Type.String()),
+    messageId: Type.Optional(
+      Type.String({
+        description:
+          "Usually omit: react/unreact targets the message that triggered this turn. " +
+          "Only set this to react to a specific other message whose id you were given.",
+      }),
+    ),
     emoji: Type.Optional(Type.String()),
     remove: Type.Optional(Type.Boolean()),
     targetAuthor: Type.Optional(Type.String()),
@@ -296,6 +302,7 @@ type MessageToolOptions = {
   agentSessionKey?: string;
   config?: OpenClawConfig;
   currentChannelId?: string;
+  currentMessageId?: string;
   currentChannelProvider?: string;
   currentThreadTs?: string;
   replyToMode?: "off" | "first" | "all";
@@ -452,12 +459,14 @@ export function createMessageTool(options?: MessageToolOptions): AnyAgentTool {
 
       const toolContext =
         options?.currentChannelId ||
+        options?.currentMessageId ||
         options?.currentChannelProvider ||
         options?.currentThreadTs ||
         options?.replyToMode ||
         options?.hasRepliedRef
           ? {
               currentChannelId: options?.currentChannelId,
+              currentMessageId: options?.currentMessageId,
               currentChannelProvider: options?.currentChannelProvider,
               currentThreadTs: options?.currentThreadTs,
               replyToMode: options?.replyToMode,
