@@ -81,6 +81,8 @@ export type CairnDeliver = {
   from?: string;
   sessionKey?: string;
   senderId?: string | null;
+  /** Gateway-authenticated source agent for relayed group messages. */
+  relaySourceAgentId?: string;
   senderIsOwner?: boolean;
 };
 

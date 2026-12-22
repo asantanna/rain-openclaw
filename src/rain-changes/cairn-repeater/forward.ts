@@ -61,6 +61,7 @@ export async function forwardToCairnOnPi(
       from: fromLabel(params),
       sessionKey: params.sessionKey,
       senderId: params.senderId,
+      relaySourceAgentId: params.relaySourceAgentId,
       senderIsOwner: params.senderIsOwner,
     });
     return { payloads: [], meta: { durationMs: Date.now() - started } };

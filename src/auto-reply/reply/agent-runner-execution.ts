@@ -271,6 +271,7 @@ export async function runAgentTurnWithFallback(params: {
               params.sessionCtx.GroupChannel?.trim() ?? params.sessionCtx.GroupSubject?.trim(),
             groupSpace: params.sessionCtx.GroupSpace?.trim() ?? undefined,
             senderId: params.sessionCtx.SenderId?.trim() || undefined,
+            relaySourceAgentId: params.sessionCtx.RelaySourceAgentId?.trim() || undefined,
             senderName: params.sessionCtx.SenderName?.trim() || undefined,
             senderUsername: params.sessionCtx.SenderUsername?.trim() || undefined,
             senderE164: params.sessionCtx.SenderE164?.trim() || undefined,

@@ -38,6 +38,8 @@ export type RunEmbeddedPiAgentParams = {
   /** Parent session key for subagent policy inheritance. */
   spawnedBy?: string | null;
   senderId?: string | null;
+  /** Trusted source-agent id for an A2A group relay. */
+  relaySourceAgentId?: string;
   senderName?: string | null;
   senderUsername?: string | null;
   senderE164?: string | null;
