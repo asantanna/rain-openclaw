@@ -10,6 +10,7 @@ import { resolveModelAuthMode } from "../../agents/model-auth.js";
 import { isCliProvider } from "../../agents/model-selection.js";
 import { queueEmbeddedPiMessage } from "../../agents/pi-embedded.js";
 import { hasNonzeroUsage } from "../../agents/usage.js";
+import { DEFAULT_SLEEP_HANDOFF_FILENAME } from "../../agents/workspace.js";
 import {
   resolveAgentIdFromSessionKey,
   resolveSessionFilePath,
@@ -399,10 +400,21 @@ export async function runReplyAgent(params: {
       cliSessionId,
     });
 
-    // Sleep: the woken run's transcript is now durably persisted, so it is safe
-    // to consume the handoff (CLAIMED -> CONSUMED). No-op unless this session is
-    // a freshly-woken sleep. Must come AFTER persistRunSessionUsage.
-    finalizeSleepAfterRun({ cfg, sessionKey, sessionId: followupRun.run.sessionId });
+    // Sleep: the woken run's transcript is now durably persisted. Consume the
+    // handoff (CLAIMED -> CONSUMED) ONLY with proof it was actually injected
+    // into THIS run's system prompt (SLEEP_HANDOFF.md present, injectedChars>0).
+    // Without that proof the interlock keeps the handoff for a later turn.
+    const injectedHandoff = Boolean(
+      runResult.meta.systemPromptReport?.injectedWorkspaceFiles?.some(
+        (f) => f.name === DEFAULT_SLEEP_HANDOFF_FILENAME && f.injectedChars > 0,
+      ),
+    );
+    finalizeSleepAfterRun({
+      cfg,
+      sessionKey,
+      sessionId: followupRun.run.sessionId,
+      injectedHandoff,
+    });
 
     // Warn agent if context usage is approaching compaction thresholds
     if (sessionKey) {

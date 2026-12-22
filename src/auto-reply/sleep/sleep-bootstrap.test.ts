@@ -4,10 +4,15 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { OpenClawConfig } from "../../config/config.js";
 import { DEFAULT_SLEEP_HANDOFF_FILENAME } from "../../agents/workspace.js";
-import { createInternalHookEvent } from "../../hooks/internal-hooks.js";
+import {
+  clearInternalHooks,
+  createInternalHookEvent,
+  triggerInternalHook,
+} from "../../hooks/internal-hooks.js";
 import {
   finalizeSleepAfterRun,
   isSessionAsleep,
+  registerSleepBootstrapHook,
   sleepBootstrapHandler,
 } from "./sleep-bootstrap.js";
 import {
@@ -32,6 +37,7 @@ beforeEach(() => {
 afterEach(() => {
   delete process.env.OPENCLAW_STATE_DIR;
   fs.rmSync(stateDir, { recursive: true, force: true });
+  clearInternalHooks();
 });
 
 /** Arm + claim; returns the claimed fresh session id. */
@@ -84,7 +90,12 @@ describe("sleepBootstrapHandler", () => {
 
   it("does nothing once consumed", () => {
     const fresh = armAndClaim("hot");
-    finalizeSleepAfterRun({ cfg: ENABLED, sessionKey: KEY, sessionId: fresh });
+    finalizeSleepAfterRun({
+      cfg: ENABLED,
+      sessionKey: KEY,
+      sessionId: fresh,
+      injectedHandoff: true,
+    });
     const event = bootstrapEvent(fresh, ENABLED);
     sleepBootstrapHandler(event);
     expect(event.context.bootstrapFiles).toHaveLength(0);
@@ -92,23 +103,81 @@ describe("sleepBootstrapHandler", () => {
 });
 
 describe("finalizeSleepAfterRun", () => {
-  it("consumes the claimed wake and deletes the handoff", () => {
+  it("consumes the claimed wake and deletes the handoff (with injection proof)", () => {
     const fresh = armAndClaim("hot");
     const paths = resolveSleepPaths(AGENT, KEY, { stateDir });
     expect(readHandoff(paths)).toBe("hot");
-    finalizeSleepAfterRun({ cfg: ENABLED, sessionKey: KEY, sessionId: fresh });
+    finalizeSleepAfterRun({
+      cfg: ENABLED,
+      sessionKey: KEY,
+      sessionId: fresh,
+      injectedHandoff: true,
+    });
     expect(readSleepState(paths)?.phase).toBe("consumed");
     expect(readHandoff(paths)).toBeNull();
+  });
+
+  it("INTERLOCK: refuses to consume without injection proof (handoff preserved)", () => {
+    const fresh = armAndClaim("hot");
+    const paths = resolveSleepPaths(AGENT, KEY, { stateDir });
+    finalizeSleepAfterRun({
+      cfg: ENABLED,
+      sessionKey: KEY,
+      sessionId: fresh,
+      injectedHandoff: false,
+    });
+    expect(readSleepState(paths)?.phase).toBe("claimed"); // NOT consumed
+    expect(readHandoff(paths)).toBe("hot"); // handoff survives for a later turn
   });
 
   it("is a no-op when disabled or on a mismatched session", () => {
     const fresh = armAndClaim("hot");
     const paths = resolveSleepPaths(AGENT, KEY, { stateDir });
-    finalizeSleepAfterRun({ cfg: DISABLED, sessionKey: KEY, sessionId: fresh });
+    finalizeSleepAfterRun({
+      cfg: DISABLED,
+      sessionKey: KEY,
+      sessionId: fresh,
+      injectedHandoff: true,
+    });
     expect(readSleepState(paths)?.phase).toBe("claimed"); // untouched
-    finalizeSleepAfterRun({ cfg: ENABLED, sessionKey: KEY, sessionId: "wrong" });
+    finalizeSleepAfterRun({
+      cfg: ENABLED,
+      sessionKey: KEY,
+      sessionId: "wrong",
+      injectedHandoff: true,
+    });
     expect(readSleepState(paths)?.phase).toBe("claimed"); // untouched
     expect(readHandoff(paths)).toBe("hot");
+  });
+});
+
+describe("registerSleepBootstrapHook (clear-safe, idempotent)", () => {
+  async function fireBootstrap(fresh: string) {
+    const event = bootstrapEvent(fresh, ENABLED);
+    await triggerInternalHook(event);
+    return event.context.bootstrapFiles as unknown[];
+  }
+
+  it("registers so the handler fires via the hook registry", async () => {
+    const fresh = armAndClaim("hot");
+    registerSleepBootstrapHook();
+    expect(await fireBootstrap(fresh)).toHaveLength(1);
+  });
+
+  it("is idempotent — double registration injects exactly once (no duplicate)", async () => {
+    const fresh = armAndClaim("hot");
+    registerSleepBootstrapHook();
+    registerSleepBootstrapHook();
+    expect(await fireBootstrap(fresh)).toHaveLength(1);
+  });
+
+  it("survives clearInternalHooks when re-registered after the clear (the shipped bug)", async () => {
+    const fresh = armAndClaim("hot");
+    registerSleepBootstrapHook();
+    clearInternalHooks(); // what the gateway startup hook-loader does
+    expect(await fireBootstrap(fresh)).toHaveLength(0); // wiped
+    registerSleepBootstrapHook(); // must re-register AFTER the clear
+    expect(await fireBootstrap(fresh)).toHaveLength(1); // restored
   });
 });
 

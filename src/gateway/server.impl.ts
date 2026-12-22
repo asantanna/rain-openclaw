@@ -469,11 +469,6 @@ export async function startGatewayServer(
 
   let heartbeatRunner = startHeartbeatRunner({ cfg: cfgAtStart });
 
-  // Sleep tool: register the handoff-injection bootstrap hook. The handler is a
-  // strict no-op unless sleep is enabled for the agent and its session is a
-  // freshly-woken sleep, so registering it unconditionally is safe.
-  registerSleepBootstrapHook();
-
   void cron.start().catch((err) => logCron.error(`failed to start: ${String(err)}`));
 
   // Mind-theory: nightly scheduled compaction (no-op when nightly.enabled=false).
@@ -583,6 +578,14 @@ export async function startGatewayServer(
     logChannels,
     logBrowser,
   }));
+
+  // Sleep tool: register the handoff-injection bootstrap hook AFTER
+  // startGatewaySidecars, because the hook loader inside it calls
+  // clearInternalHooks() — registering earlier (e.g. next to the heartbeat
+  // runner) would be wiped, silently disabling handoff injection. The handler is
+  // a strict no-op unless sleep is enabled and the session is a freshly-woken
+  // sleep, so registering it unconditionally here is safe.
+  registerSleepBootstrapHook();
 
   // Run gateway_start plugin hook (fire-and-forget)
   {
