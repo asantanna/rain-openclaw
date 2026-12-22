@@ -242,6 +242,7 @@ export async function initSessionState(params: {
         const sender = classifyWakeSender({
           senderIsOwner: commandAuth.senderIsOwner,
           senderId: commandAuth.senderId,
+          relaySourceAgentId: ctx.RelaySourceAgentId,
           teammateAllowlist: sleepCfg.teammateAllowlist,
         });
         const action = resolveWakeAction({

@@ -12,25 +12,41 @@ describe("classifyWakeSender", () => {
     expect(classifyWakeSender({ senderIsOwner: true, teammateAllowlist: [] })).toBe("person");
   });
 
-  it("matches a non-owner sender against the teammate allowlist (case-insensitive)", () => {
+  it("matches an A2A relay's trusted source agent id against the allowlist", () => {
     expect(
       classifyWakeSender({
         senderIsOwner: false,
-        senderId: "Tio-Bot",
-        teammateAllowlist: ["tio-bot"],
+        relaySourceAgentId: "Tio-Claude", // gateway-set, case-insensitive
+        teammateAllowlist: ["rain", "tio-claude", "cairn"],
       }),
     ).toBe("teammate");
   });
 
-  it("falls back to 'other' for an unmatched or missing sender id", () => {
+  it("matches a senderId against the allowlist too", () => {
+    expect(
+      classifyWakeSender({ senderIsOwner: false, senderId: "cairn", teammateAllowlist: ["cairn"] }),
+    ).toBe("teammate");
+  });
+
+  it("falls back to 'other' for an unmatched / missing sender (and relays not on the list)", () => {
     expect(
       classifyWakeSender({
         senderIsOwner: false,
-        senderId: "stranger",
-        teammateAllowlist: ["tio"],
+        relaySourceAgentId: "stranger-agent",
+        teammateAllowlist: ["rain", "tio-claude", "cairn"],
       }),
     ).toBe("other");
     expect(classifyWakeSender({ senderIsOwner: false, teammateAllowlist: ["tio"] })).toBe("other");
+  });
+
+  it("an owner always wins, even if also on the allowlist", () => {
+    expect(
+      classifyWakeSender({
+        senderIsOwner: true,
+        relaySourceAgentId: "rain",
+        teammateAllowlist: ["rain"],
+      }),
+    ).toBe("person");
   });
 });
 

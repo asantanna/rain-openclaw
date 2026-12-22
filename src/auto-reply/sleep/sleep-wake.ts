@@ -18,18 +18,19 @@ export type WakeAction = "wake" | "drop-teammate-grace" | "drop-silent";
 export function classifyWakeSender(params: {
   senderIsOwner: boolean;
   senderId?: string;
+  /** Trusted source-agent id for an A2A group relay (no SenderId on those). */
+  relaySourceAgentId?: string;
   teammateAllowlist: string[];
 }): WakeSenderClass {
   if (params.senderIsOwner) {
     return "person";
   }
-  const sid = params.senderId?.trim().toLowerCase();
-  if (sid) {
-    for (const entry of params.teammateAllowlist) {
-      if (entry.trim().toLowerCase() === sid) {
-        return "teammate";
-      }
-    }
+  const allow = new Set(params.teammateAllowlist.map((e) => e.trim().toLowerCase()));
+  const candidates = [params.relaySourceAgentId, params.senderId]
+    .map((c) => c?.trim().toLowerCase())
+    .filter((c): c is string => Boolean(c));
+  if (candidates.some((c) => allow.has(c))) {
+    return "teammate";
   }
   return "other";
 }

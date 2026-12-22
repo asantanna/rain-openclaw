@@ -328,6 +328,9 @@ export async function maybeRelayToGroupPeers(params: {
       CommandAuthorized: false,
       MessageSid: relayRunId,
       SenderName: senderName,
+      // Trusted source-agent id (from the parsed source session key) so the
+      // sleep wake-check can recognize an internal teammate robustly.
+      RelaySourceAgentId: sourceAgentId,
       MediaUrl: params.mediaUrls?.[0],
       MediaUrls: params.mediaUrls,
       MediaPath: mediaPaths?.[0],

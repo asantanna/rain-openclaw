@@ -107,6 +107,12 @@ export type MsgContext = {
   OwnerAllowFrom?: Array<string | number>;
   SenderName?: string;
   SenderId?: string;
+  /**
+   * For an agent-to-agent group relay, the TRUSTED id of the source agent
+   * (gateway-set from the source session key, not user text). Used to classify
+   * an internal teammate without relying on a mutable display name.
+   */
+  RelaySourceAgentId?: string;
   SenderUsername?: string;
   SenderTag?: string;
   SenderE164?: string;
