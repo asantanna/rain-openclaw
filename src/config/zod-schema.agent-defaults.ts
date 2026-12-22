@@ -5,6 +5,7 @@ import {
   SandboxBrowserSchema,
   SandboxDockerSchema,
   SandboxPruneSchema,
+  SleepSchema,
 } from "./zod-schema.agent-runtime.js";
 import {
   BlockStreamingChunkSchema,
@@ -136,6 +137,7 @@ export const AgentDefaultsSchema = z
       ])
       .optional(),
     heartbeat: HeartbeatSchema,
+    sleep: SleepSchema,
     maxConcurrent: z.number().int().positive().optional(),
     subagents: z
       .object({

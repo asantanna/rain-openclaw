@@ -198,6 +198,20 @@ export type AgentDefaultsConfig = {
      */
     includeReasoning?: boolean;
   };
+  /**
+   * Self-authored "sleep" tool (rain-docs/decisions/2026-12-20_sleep-tool-proposal.md).
+   * Disabled by default — absent block or `enabled` falsy is a strict no-op.
+   */
+  sleep?: {
+    /** Enable the sleep tool for this agent. Default: false. */
+    enabled?: boolean;
+    /** Minutes after sleep before an AI teammate message may wake the agent. Default: 10. */
+    graceMinutes?: number;
+    /** Hard cap on the handoff size in bytes. Default: 16384. */
+    handoffMaxBytes?: number;
+    /** Authenticated sender ids treated as internal AI teammates (trusted routing identity). */
+    teammateAllowlist?: string[];
+  };
   /** Max concurrent agent runs across all conversations. Default: 1 (sequential). */
   maxConcurrent?: number;
   /** Sub-agent defaults (spawned via sessions_spawn). */

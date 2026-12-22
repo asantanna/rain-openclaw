@@ -32,6 +32,8 @@ export type AgentConfig = {
   humanDelay?: HumanDelayConfig;
   /** Optional per-agent heartbeat overrides. */
   heartbeat?: AgentDefaultsConfig["heartbeat"];
+  /** Optional per-agent sleep-tool overrides (enable/disable the sleep tool for this agent). */
+  sleep?: AgentDefaultsConfig["sleep"];
   identity?: IdentityConfig;
   groupChat?: GroupChatConfig;
   subagents?: {

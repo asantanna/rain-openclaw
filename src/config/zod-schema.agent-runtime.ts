@@ -86,6 +86,22 @@ export const HeartbeatSchema = z
   })
   .optional();
 
+/**
+ * Self-authored "sleep" tool (see rain-docs/decisions/2026-12-20_sleep-tool-proposal.md).
+ * Disabled by default: with no `sleep` block, or `enabled` falsy, the feature is a
+ * strict no-op. `graceMinutes`/`handoffMaxBytes`/`teammateAllowlist` are operational
+ * (global in intent — set once in agents.defaults), not per-agent authorship knobs.
+ */
+export const SleepSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    graceMinutes: z.number().nonnegative().optional(),
+    handoffMaxBytes: z.number().int().positive().optional(),
+    teammateAllowlist: z.array(z.string()).optional(),
+  })
+  .strict()
+  .optional();
+
 export const SandboxDockerSchema = z
   .object({
     image: z.string().optional(),
@@ -451,6 +467,7 @@ export const AgentEntrySchema = z
     memorySearch: MemorySearchSchema,
     humanDelay: HumanDelaySchema.optional(),
     heartbeat: HeartbeatSchema,
+    sleep: SleepSchema,
     identity: IdentitySchema,
     groupChat: GroupChatSchema,
     subagents: z
