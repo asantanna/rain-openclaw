@@ -21,6 +21,7 @@ import {
   stripHeartbeatToken,
 } from "../auto-reply/heartbeat.js";
 import { getReplyFromConfig } from "../auto-reply/reply.js";
+import { isSessionAsleep } from "../auto-reply/sleep/sleep-bootstrap.js";
 import { HEARTBEAT_TOKEN } from "../auto-reply/tokens.js";
 import { getChannelPlugin } from "../channels/plugins/index.js";
 import { parseDurationMs } from "../cli/parse-duration.js";
@@ -507,6 +508,13 @@ export async function runHeartbeatOnce(opts: {
   }
 
   const { entry, sessionKey, storePath } = resolveHeartbeatSession(cfg, agentId, heartbeat);
+  // Sleep: never let a beat stir a sleeping live session. Skipped, not deferred.
+  // (No-op today — heartbeats are disabled — but keeps the contract true if a
+  // heartbeat is ever re-enabled while an agent uses sleep.)
+  if (isSessionAsleep(cfg, sessionKey)) {
+    log.info("heartbeat: skipped - target session asleep", { sessionKey });
+    return { status: "skipped", reason: "asleep" };
+  }
   const previousUpdatedAt = entry?.updatedAt;
   const delivery = resolveHeartbeatDeliveryTarget({ cfg, entry, heartbeat });
   const heartbeatAccountId = heartbeat?.accountId?.trim();

@@ -5,7 +5,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { OpenClawConfig } from "../../config/config.js";
 import { DEFAULT_SLEEP_HANDOFF_FILENAME } from "../../agents/workspace.js";
 import { createInternalHookEvent } from "../../hooks/internal-hooks.js";
-import { finalizeSleepAfterRun, sleepBootstrapHandler } from "./sleep-bootstrap.js";
+import {
+  finalizeSleepAfterRun,
+  isSessionAsleep,
+  sleepBootstrapHandler,
+} from "./sleep-bootstrap.js";
 import {
   armSleep,
   claimWake,
@@ -105,5 +109,24 @@ describe("finalizeSleepAfterRun", () => {
     finalizeSleepAfterRun({ cfg: ENABLED, sessionKey: KEY, sessionId: "wrong" });
     expect(readSleepState(paths)?.phase).toBe("claimed"); // untouched
     expect(readHandoff(paths)).toBe("hot");
+  });
+});
+
+describe("isSessionAsleep (beat-suppression guard)", () => {
+  it("true only when enabled AND armed", () => {
+    const paths = resolveSleepPaths(AGENT, KEY, { stateDir });
+    armSleep(paths, "hot"); // ARMED
+    expect(isSessionAsleep(ENABLED, KEY)).toBe(true);
+    expect(isSessionAsleep(DISABLED, KEY)).toBe(false); // disabled -> never asleep
+  });
+
+  it("false once claimed/consumed, and with no state or a non-live key", () => {
+    const paths = resolveSleepPaths(AGENT, KEY, { stateDir });
+    expect(isSessionAsleep(ENABLED, KEY)).toBe(false); // no state
+    armSleep(paths, "hot");
+    claimWake(paths, () => "fresh-x"); // -> claimed
+    expect(isSessionAsleep(ENABLED, KEY)).toBe(false); // claimed is not "asleep"
+    expect(isSessionAsleep(ENABLED, "agent:rain:cron:journal")).toBe(false); // non-live key
+    expect(isSessionAsleep(ENABLED, undefined)).toBe(false);
   });
 });

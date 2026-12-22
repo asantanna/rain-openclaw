@@ -4,6 +4,7 @@ import { DEFAULT_SLEEP_HANDOFF_FILENAME } from "../../agents/workspace.js";
 import { isAgentBootstrapEvent, registerInternalHook } from "../../hooks/internal-hooks.js";
 import { resolveAgentIdFromSessionKey } from "../../routing/session-key.js";
 import { resolveSleepConfig } from "./sleep-config.js";
+import { isSleepableSessionKey } from "./sleep-session.js";
 import { markConsumed, readHandoff, readSleepState, resolveSleepPaths } from "./sleep-state.js";
 
 const HANDOFF_HEADER =
@@ -49,6 +50,27 @@ export function sleepBootstrapHandler(event: InternalHookEvent): void {
     content: `${HANDOFF_HEADER}${handoff}`,
     missing: false,
   });
+}
+
+/**
+ * True when a scheduled beat (heartbeat / cron targeting the live session) must
+ * be skipped because the session is ARMED asleep. No-op (false) unless sleep is
+ * enabled for the agent and the live session is currently armed. A beat that
+ * comes due during sleep is SKIPPED, never deferred — never queued to fire on
+ * wake, which would re-poison the freshly-cleaned context.
+ */
+export function isSessionAsleep(
+  cfg: OpenClawConfig | undefined,
+  sessionKey: string | undefined,
+): boolean {
+  if (!sessionKey || !isSleepableSessionKey(sessionKey)) {
+    return false;
+  }
+  const agentId = resolveAgentIdFromSessionKey(sessionKey);
+  if (!resolveSleepConfig(cfg, agentId).enabled) {
+    return false;
+  }
+  return readSleepState(resolveSleepPaths(agentId, sessionKey))?.phase === "armed";
 }
 
 let registered = false;
