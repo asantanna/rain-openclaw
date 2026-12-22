@@ -3,18 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { OpenClawConfig } from "../../config/config.js";
-import { DEFAULT_SLEEP_HANDOFF_FILENAME } from "../../agents/workspace.js";
-import {
-  clearInternalHooks,
-  createInternalHookEvent,
-  triggerInternalHook,
-} from "../../hooks/internal-hooks.js";
-import {
-  finalizeSleepAfterRun,
-  isSessionAsleep,
-  registerSleepBootstrapHook,
-  sleepBootstrapHandler,
-} from "./sleep-bootstrap.js";
+import { finalizeSleepAfterRun, isSessionAsleep, sleepArmConfirmation } from "./sleep-bootstrap.js";
 import {
   armSleep,
   claimWake,
@@ -22,6 +11,7 @@ import {
   readSleepState,
   resolveSleepPaths,
 } from "./sleep-state.js";
+import { wakeSentinel } from "./sleep-wake.js";
 
 let stateDir: string;
 const AGENT = "rain";
@@ -37,165 +27,146 @@ beforeEach(() => {
 afterEach(() => {
   delete process.env.OPENCLAW_STATE_DIR;
   fs.rmSync(stateDir, { recursive: true, force: true });
-  clearInternalHooks();
 });
 
-/** Arm + claim; returns the claimed fresh session id. */
-function armAndClaim(handoff: string): string {
+/** Arm + claim; returns the claimed fresh session id + generation. */
+function armAndClaim(handoff: string) {
   const paths = resolveSleepPaths(AGENT, KEY, { stateDir });
   armSleep(paths, handoff);
   const claim = claimWake(paths, () => "fresh-123");
   if (!claim) {
     throw new Error("claim failed");
   }
-  return claim.freshSessionId;
+  return claim;
 }
 
-function bootstrapEvent(sessionId: string, cfg: OpenClawConfig) {
-  return createInternalHookEvent("agent", "bootstrap", KEY, {
-    workspaceDir: "/tmp/ws",
-    bootstrapFiles: [],
-    cfg,
-    sessionKey: KEY,
-    sessionId,
-    agentId: AGENT,
-  });
+/** Write a fake persisted transcript file, optionally containing the sentinel. */
+function writeTranscript(withSentinel: string | null): string {
+  const p = path.join(stateDir, "transcript.jsonl");
+  const body = withSentinel
+    ? `{"role":"user","content":"...${withSentinel}... the message that woke you"}\n`
+    : `{"role":"user","content":"just an ordinary message"}\n`;
+  fs.writeFileSync(p, body);
+  return p;
 }
 
-describe("sleepBootstrapHandler", () => {
-  it("injects the handoff on the matching freshly-woken session", () => {
-    const fresh = armAndClaim("settled: X\nfirst-next-step: Y");
-    const event = bootstrapEvent(fresh, ENABLED);
-    sleepBootstrapHandler(event);
-    const files = event.context.bootstrapFiles as Array<{ name: string; content?: string }>;
-    expect(files).toHaveLength(1);
-    expect(files[0]?.name).toBe(DEFAULT_SLEEP_HANDOFF_FILENAME);
-    expect(files[0]?.content).toContain("first-next-step: Y");
-    expect(files[0]?.content).toContain("Handoff from your last session");
-  });
-
-  it("does nothing when sleep is disabled", () => {
-    const fresh = armAndClaim("hot");
-    const event = bootstrapEvent(fresh, DISABLED);
-    sleepBootstrapHandler(event);
-    expect(event.context.bootstrapFiles).toHaveLength(0);
-  });
-
-  it("does nothing for a different session id (not the claimed wake)", () => {
-    armAndClaim("hot");
-    const event = bootstrapEvent("some-other-session", ENABLED);
-    sleepBootstrapHandler(event);
-    expect(event.context.bootstrapFiles).toHaveLength(0);
-  });
-
-  it("does nothing once consumed", () => {
-    const fresh = armAndClaim("hot");
-    finalizeSleepAfterRun({
-      cfg: ENABLED,
-      sessionKey: KEY,
-      sessionId: fresh,
-      injectedHandoff: true,
-    });
-    const event = bootstrapEvent(fresh, ENABLED);
-    sleepBootstrapHandler(event);
-    expect(event.context.bootstrapFiles).toHaveLength(0);
-  });
-});
-
-describe("finalizeSleepAfterRun", () => {
-  it("consumes the claimed wake and deletes the handoff (with injection proof)", () => {
-    const fresh = armAndClaim("hot");
+describe("finalizeSleepAfterRun (transcript-proof interlock)", () => {
+  it("consumes once the handoff sentinel is PROVEN in the persisted transcript", () => {
+    const claim = armAndClaim("hot");
     const paths = resolveSleepPaths(AGENT, KEY, { stateDir });
+    const transcriptPath = writeTranscript(wakeSentinel(claim.generation));
     expect(readHandoff(paths)).toBe("hot");
     finalizeSleepAfterRun({
       cfg: ENABLED,
       sessionKey: KEY,
-      sessionId: fresh,
-      injectedHandoff: true,
+      sessionId: claim.freshSessionId,
+      transcriptPath,
     });
     expect(readSleepState(paths)?.phase).toBe("consumed");
     expect(readHandoff(paths)).toBeNull();
   });
 
-  it("INTERLOCK: refuses to consume without injection proof (handoff preserved)", () => {
-    const fresh = armAndClaim("hot");
+  it("INTERLOCK: refuses to consume when the sentinel is absent (handoff preserved)", () => {
+    const claim = armAndClaim("hot");
     const paths = resolveSleepPaths(AGENT, KEY, { stateDir });
+    const transcriptPath = writeTranscript(null); // no sentinel => not proven
     finalizeSleepAfterRun({
       cfg: ENABLED,
       sessionKey: KEY,
-      sessionId: fresh,
-      injectedHandoff: false,
+      sessionId: claim.freshSessionId,
+      transcriptPath,
     });
     expect(readSleepState(paths)?.phase).toBe("claimed"); // NOT consumed
-    expect(readHandoff(paths)).toBe("hot"); // handoff survives for a later turn
+    expect(readHandoff(paths)).toBe("hot"); // survives
   });
 
-  it("is a no-op when disabled or on a mismatched session", () => {
-    const fresh = armAndClaim("hot");
+  it("INTERLOCK: a wrong-generation sentinel does not count", () => {
+    const claim = armAndClaim("hot");
     const paths = resolveSleepPaths(AGENT, KEY, { stateDir });
+    const transcriptPath = writeTranscript(wakeSentinel(claim.generation + 1)); // wrong gen
+    finalizeSleepAfterRun({
+      cfg: ENABLED,
+      sessionKey: KEY,
+      sessionId: claim.freshSessionId,
+      transcriptPath,
+    });
+    expect(readSleepState(paths)?.phase).toBe("claimed");
+  });
+
+  it("is a no-op when disabled, on a mismatched session, or with a missing transcript", () => {
+    const claim = armAndClaim("hot");
+    const paths = resolveSleepPaths(AGENT, KEY, { stateDir });
+    const good = writeTranscript(wakeSentinel(claim.generation));
     finalizeSleepAfterRun({
       cfg: DISABLED,
       sessionKey: KEY,
-      sessionId: fresh,
-      injectedHandoff: true,
+      sessionId: claim.freshSessionId,
+      transcriptPath: good,
     });
-    expect(readSleepState(paths)?.phase).toBe("claimed"); // untouched
+    expect(readSleepState(paths)?.phase).toBe("claimed");
     finalizeSleepAfterRun({
       cfg: ENABLED,
       sessionKey: KEY,
       sessionId: "wrong",
-      injectedHandoff: true,
+      transcriptPath: good,
     });
-    expect(readSleepState(paths)?.phase).toBe("claimed"); // untouched
-    expect(readHandoff(paths)).toBe("hot");
-  });
-});
-
-describe("registerSleepBootstrapHook (clear-safe, idempotent)", () => {
-  async function fireBootstrap(fresh: string) {
-    const event = bootstrapEvent(fresh, ENABLED);
-    await triggerInternalHook(event);
-    return event.context.bootstrapFiles as unknown[];
-  }
-
-  it("registers so the handler fires via the hook registry", async () => {
-    const fresh = armAndClaim("hot");
-    registerSleepBootstrapHook();
-    expect(await fireBootstrap(fresh)).toHaveLength(1);
-  });
-
-  it("is idempotent — double registration injects exactly once (no duplicate)", async () => {
-    const fresh = armAndClaim("hot");
-    registerSleepBootstrapHook();
-    registerSleepBootstrapHook();
-    expect(await fireBootstrap(fresh)).toHaveLength(1);
-  });
-
-  it("survives clearInternalHooks when re-registered after the clear (the shipped bug)", async () => {
-    const fresh = armAndClaim("hot");
-    registerSleepBootstrapHook();
-    clearInternalHooks(); // what the gateway startup hook-loader does
-    expect(await fireBootstrap(fresh)).toHaveLength(0); // wiped
-    registerSleepBootstrapHook(); // must re-register AFTER the clear
-    expect(await fireBootstrap(fresh)).toHaveLength(1); // restored
+    expect(readSleepState(paths)?.phase).toBe("claimed");
+    finalizeSleepAfterRun({
+      cfg: ENABLED,
+      sessionKey: KEY,
+      sessionId: claim.freshSessionId,
+      transcriptPath: "/no/such/file",
+    });
+    expect(readSleepState(paths)?.phase).toBe("claimed"); // unreadable => fail-safe, keep
   });
 });
 
 describe("isSessionAsleep (beat-suppression guard)", () => {
   it("true only when enabled AND armed", () => {
     const paths = resolveSleepPaths(AGENT, KEY, { stateDir });
-    armSleep(paths, "hot"); // ARMED
+    armSleep(paths, "hot");
     expect(isSessionAsleep(ENABLED, KEY)).toBe(true);
-    expect(isSessionAsleep(DISABLED, KEY)).toBe(false); // disabled -> never asleep
+    expect(isSessionAsleep(DISABLED, KEY)).toBe(false);
   });
 
-  it("false once claimed/consumed, and with no state or a non-live key", () => {
+  it("false once claimed, with no state, or a non-live key", () => {
     const paths = resolveSleepPaths(AGENT, KEY, { stateDir });
-    expect(isSessionAsleep(ENABLED, KEY)).toBe(false); // no state
+    expect(isSessionAsleep(ENABLED, KEY)).toBe(false);
     armSleep(paths, "hot");
-    claimWake(paths, () => "fresh-x"); // -> claimed
-    expect(isSessionAsleep(ENABLED, KEY)).toBe(false); // claimed is not "asleep"
-    expect(isSessionAsleep(ENABLED, "agent:rain:cron:journal")).toBe(false); // non-live key
+    claimWake(paths, () => "fresh-x");
+    expect(isSessionAsleep(ENABLED, KEY)).toBe(false);
+    expect(isSessionAsleep(ENABLED, "agent:rain:cron:journal")).toBe(false);
     expect(isSessionAsleep(ENABLED, undefined)).toBe(false);
+  });
+});
+
+describe("sleepArmConfirmation", () => {
+  it("returns the confirmation when sleep was armed during this turn", () => {
+    const before = Date.now() - 1;
+    const paths = resolveSleepPaths(AGENT, KEY, { stateDir });
+    armSleep(paths, "hot");
+    const msg = sleepArmConfirmation({ cfg: ENABLED, sessionKey: KEY, armedSinceMs: before });
+    expect(msg).toContain("asleep");
+  });
+
+  it("is undefined when sleep was armed BEFORE this turn", () => {
+    const paths = resolveSleepPaths(AGENT, KEY, { stateDir });
+    armSleep(paths, "hot");
+    const after = Date.now() + 10_000; // turn "started" after the arm
+    expect(
+      sleepArmConfirmation({ cfg: ENABLED, sessionKey: KEY, armedSinceMs: after }),
+    ).toBeUndefined();
+  });
+
+  it("is undefined when disabled or not armed", () => {
+    const paths = resolveSleepPaths(AGENT, KEY, { stateDir });
+    armSleep(paths, "hot");
+    expect(
+      sleepArmConfirmation({ cfg: DISABLED, sessionKey: KEY, armedSinceMs: 0 }),
+    ).toBeUndefined();
+    claimWake(paths, () => "fresh-y"); // -> claimed, no longer armed
+    expect(
+      sleepArmConfirmation({ cfg: ENABLED, sessionKey: KEY, armedSinceMs: 0 }),
+    ).toBeUndefined();
   });
 });

@@ -7,7 +7,6 @@ import type { startBrowserControlServerIfEnabled } from "./server-browser.js";
 import { resolveAgentWorkspaceDir, resolveDefaultAgentId } from "../agents/agent-scope.js";
 import { registerSkillsChangeListener } from "../agents/skills/refresh.js";
 import { initSubagentRegistry } from "../agents/subagent-registry.js";
-import { registerSleepBootstrapHook } from "../auto-reply/sleep/sleep-bootstrap.js";
 import { type ChannelId, listChannelPlugins } from "../channels/plugins/index.js";
 import { formatCliCommand } from "../cli/command-format.js";
 import { createDefaultDeps } from "../cli/deps.js";
@@ -578,14 +577,6 @@ export async function startGatewayServer(
     logChannels,
     logBrowser,
   }));
-
-  // Sleep tool: register the handoff-injection bootstrap hook AFTER
-  // startGatewaySidecars, because the hook loader inside it calls
-  // clearInternalHooks() — registering earlier (e.g. next to the heartbeat
-  // runner) would be wiped, silently disabling handoff injection. The handler is
-  // a strict no-op unless sleep is enabled and the session is a freshly-woken
-  // sleep, so registering it unconditionally here is safe.
-  registerSleepBootstrapHook();
 
   // Run gateway_start plugin hook (fire-and-forget)
   {

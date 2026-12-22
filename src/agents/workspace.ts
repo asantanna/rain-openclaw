@@ -32,13 +32,6 @@ export const DEFAULT_MEMORY_ALT_FILENAME = "memory.md";
 export const DEFAULT_MILESTONES_FILENAME = "MILESTONES.md";
 export const DEFAULT_SELF_INDEX_FILENAME = "self/INDEX.md";
 export const DEFAULT_SELF_SCRATCHPAD_FILENAME = "self/scratchpad.md";
-/**
- * Virtual bootstrap file used only by the sleep tool: the HOT handoff the agent
- * authored before sleeping, injected once into the fresh woken session. It is
- * never an on-disk workspace file — the sleep feature supplies its content
- * directly from ~/.openclaw/sleep/ via the agent:bootstrap hook.
- */
-export const DEFAULT_SLEEP_HANDOFF_FILENAME = "SLEEP_HANDOFF.md";
 
 const workspaceTemplateCache = new Map<string, Promise<string>>();
 let gitAvailabilityPromise: Promise<boolean> | null = null;
@@ -97,8 +90,7 @@ export type WorkspaceBootstrapFileName =
   | typeof DEFAULT_MEMORY_ALT_FILENAME
   | typeof DEFAULT_MILESTONES_FILENAME
   | typeof DEFAULT_SELF_INDEX_FILENAME
-  | typeof DEFAULT_SELF_SCRATCHPAD_FILENAME
-  | typeof DEFAULT_SLEEP_HANDOFF_FILENAME;
+  | typeof DEFAULT_SELF_SCRATCHPAD_FILENAME;
 
 export type WorkspaceBootstrapFile = {
   name: WorkspaceBootstrapFileName;

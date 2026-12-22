@@ -10,7 +10,6 @@ import { resolveModelAuthMode } from "../../agents/model-auth.js";
 import { isCliProvider } from "../../agents/model-selection.js";
 import { queueEmbeddedPiMessage } from "../../agents/pi-embedded.js";
 import { hasNonzeroUsage } from "../../agents/usage.js";
-import { DEFAULT_SLEEP_HANDOFF_FILENAME } from "../../agents/workspace.js";
 import {
   resolveAgentIdFromSessionKey,
   resolveSessionFilePath,
@@ -22,7 +21,7 @@ import {
 import { emitDiagnosticEvent, isDiagnosticsEnabled } from "../../infra/diagnostic-events.js";
 import { defaultRuntime } from "../../runtime.js";
 import { estimateUsageCost, resolveModelCostConfig } from "../../utils/usage-format.js";
-import { finalizeSleepAfterRun } from "../sleep/sleep-bootstrap.js";
+import { finalizeSleepAfterRun, sleepArmConfirmation } from "../sleep/sleep-bootstrap.js";
 import { resolveResponseUsageMode, type VerboseLevel } from "../thinking.js";
 import { runAgentTurnWithFallback } from "./agent-runner-execution.js";
 import {
@@ -104,6 +103,7 @@ export async function runReplyAgent(params: {
     typingMode,
   } = params;
 
+  const turnStartedAt = Date.now();
   let activeSessionEntry = sessionEntry;
   const activeSessionStore = sessionStore;
   let activeIsNewSession = isNewSession;
@@ -401,19 +401,15 @@ export async function runReplyAgent(params: {
     });
 
     // Sleep: the woken run's transcript is now durably persisted. Consume the
-    // handoff (CLAIMED -> CONSUMED) ONLY with proof it was actually injected
-    // into THIS run's system prompt (SLEEP_HANDOFF.md present, injectedChars>0).
-    // Without that proof the interlock keeps the handoff for a later turn.
-    const injectedHandoff = Boolean(
-      runResult.meta.systemPromptReport?.injectedWorkspaceFiles?.some(
-        (f) => f.name === DEFAULT_SLEEP_HANDOFF_FILENAME && f.injectedChars > 0,
-      ),
-    );
+    // handoff (CLAIMED -> CONSUMED) only once it is PROVEN present in that
+    // transcript (the generation-bound wakeup sentinel); otherwise the interlock
+    // keeps the handoff for a later turn. The handoff was prepended to the first
+    // woken user turn, so it rides the persisted transcript.
     finalizeSleepAfterRun({
       cfg,
       sessionKey,
       sessionId: followupRun.run.sessionId,
-      injectedHandoff,
+      transcriptPath: activeSessionEntry?.sessionFile,
     });
 
     // Warn agent if context usage is approaching compaction thresholds
@@ -580,6 +576,17 @@ export async function runReplyAgent(params: {
     }
     if (verboseEnabled && activeIsNewSession) {
       finalPayloads = [{ text: `🧭 New session: ${followupRun.run.sessionId}` }, ...finalPayloads];
+    }
+    // Sleep: if the agent armed sleep during this turn, append a deterministic
+    // system confirmation so the group reliably learns it is asleep (independent
+    // of whether the model said goodnight itself).
+    const sleepConfirmation = sleepArmConfirmation({
+      cfg,
+      sessionKey,
+      armedSinceMs: turnStartedAt,
+    });
+    if (sleepConfirmation) {
+      finalPayloads = [...finalPayloads, { text: sleepConfirmation }];
     }
     if (responseUsageLine) {
       finalPayloads = appendUsageLine(finalPayloads, responseUsageLine);

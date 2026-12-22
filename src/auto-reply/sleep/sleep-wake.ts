@@ -49,6 +49,34 @@ export function resolveWakeAction(params: {
   return "drop-silent";
 }
 
+/**
+ * Generation-bound sentinel embedded in the wakeup note. It lands in the fresh
+ * session's first user turn (and thus the persisted transcript), so consumption
+ * can PROVE the handoff is durably in the transcript — not merely that one model
+ * call saw an ephemeral system-prompt file.
+ */
+export function wakeSentinel(generation: number): string {
+  return `[[sleep-wakeup-note gen:${generation}]]`;
+}
+
+/**
+ * The wakeup note prepended to the first woken user turn. Because it rides the
+ * user turn, it persists in conversation history and survives even if the agent
+ * replies NO_REPLY on the first turn — unlike an ephemeral system-prompt file.
+ */
+export function buildWakeInjection(handoff: string, generation: number): string {
+  return (
+    "You have just WOKEN UP. Before you went to sleep you left yourself the wakeup " +
+    "note below — the HOT, in-progress context to resume with. Your durable identity, " +
+    "memory, and files are already loaded; this note is the working state that isn't " +
+    "saved in them. Read it, get your bearings, then respond to the message that woke you.\n\n" +
+    `==== your wakeup note ${wakeSentinel(generation)} ====\n` +
+    `${handoff.trim()}\n` +
+    "==== end of wakeup note ====\n\n" +
+    "--- the message that woke you ---\n"
+  );
+}
+
 /** First-person courtesy bounce posted once per sleep when a teammate pings during grace. */
 export function buildSleepNotice(graceMinutes: number): string {
   const mins = Math.max(0, Math.round(graceMinutes));

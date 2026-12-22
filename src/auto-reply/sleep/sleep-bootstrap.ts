@@ -1,67 +1,69 @@
+import fs from "node:fs";
 import type { OpenClawConfig } from "../../config/config.js";
-import type { InternalHookEvent } from "../../hooks/internal-hooks.js";
-import { DEFAULT_SLEEP_HANDOFF_FILENAME } from "../../agents/workspace.js";
-import {
-  isAgentBootstrapEvent,
-  registerInternalHook,
-  unregisterInternalHook,
-} from "../../hooks/internal-hooks.js";
+import { resolveSessionTranscriptPath } from "../../config/sessions.js";
 import { resolveAgentIdFromSessionKey } from "../../routing/session-key.js";
 import { resolveSleepConfig } from "./sleep-config.js";
 import { isSleepableSessionKey } from "./sleep-session.js";
-import { markConsumed, readHandoff, readSleepState, resolveSleepPaths } from "./sleep-state.js";
-
-const HANDOFF_HEADER =
-  "# Handoff from your last session\n\n" +
-  "_You wrote this just before you went to sleep — the HOT context to pick up with. " +
-  "Your durable identity and memory are already loaded above; take this in, then carry " +
-  "forward only what still matters._\n\n";
+import { markConsumed, readSleepState, resolveSleepPaths } from "./sleep-state.js";
+import { wakeSentinel } from "./sleep-wake.js";
 
 /**
- * agent:bootstrap handler. On the first turn of a freshly-woken session (sleep
- * CLAIMED and bound to this sessionId, handoff still present), append the
- * handoff as a one-shot bootstrap file. No-op unless sleep is enabled for the
- * agent and this exact session is the claimed wake, so it is inert when
- * disabled. Safe to run every bootstrap: once consumed, the state is no longer
- * "claimed" and nothing is injected.
+ * Sleep runtime glue (no bootstrap hook — the handoff is delivered by prepending
+ * it to the first woken user turn in `initSessionState`, so it persists in the
+ * transcript instead of living only in one run's ephemeral system prompt).
  */
-export function sleepBootstrapHandler(event: InternalHookEvent): void {
-  if (!isAgentBootstrapEvent(event)) {
-    return;
+
+function transcriptHasSentinel(transcriptPath: string | undefined, sentinel: string): boolean {
+  if (!transcriptPath) {
+    return false;
   }
-  const ctx = event.context;
-  const sessionKey = ctx.sessionKey;
-  const sessionId = ctx.sessionId;
+  try {
+    return fs.readFileSync(transcriptPath, "utf-8").includes(sentinel);
+  } catch {
+    return false; // fail-safe: unreadable transcript => not proven => do not consume
+  }
+}
+
+/**
+ * Finalize sleep after a run whose transcript has been persisted. Consume
+ * (CLAIMED -> CONSUMED, deleting the handoff) ONLY once the handoff is PROVEN
+ * durably present in the woken session's transcript — the generation-bound
+ * wakeup sentinel is physically in the persisted `.jsonl`. This is the safety
+ * interlock: if the handoff never reached the transcript, it is NOT deleted, so
+ * it survives for a later turn. Idempotent; no-op when sleep is disabled or this
+ * session is not the claimed wake.
+ */
+export function finalizeSleepAfterRun(params: {
+  cfg?: OpenClawConfig;
+  sessionKey?: string;
+  sessionId?: string;
+  transcriptPath?: string;
+}): void {
+  const { cfg, sessionKey, sessionId, transcriptPath } = params;
   if (!sessionKey || !sessionId) {
     return;
   }
-  const agentId = ctx.agentId ?? resolveAgentIdFromSessionKey(sessionKey);
-  if (!resolveSleepConfig(ctx.cfg, agentId).enabled) {
+  const agentId = resolveAgentIdFromSessionKey(sessionKey);
+  if (!resolveSleepConfig(cfg, agentId).enabled) {
     return;
   }
   const paths = resolveSleepPaths(agentId, sessionKey);
   const state = readSleepState(paths);
-  if (!state || state.phase !== "claimed" || state.freshSessionId !== sessionId) {
+  if (state?.phase !== "claimed" || state.freshSessionId !== sessionId) {
     return;
   }
-  const handoff = readHandoff(paths);
-  if (!handoff) {
-    return;
+  const path = transcriptPath ?? resolveSessionTranscriptPath(sessionId, agentId);
+  if (!transcriptHasSentinel(path, wakeSentinel(state.generation))) {
+    return; // interlock: handoff not proven in the transcript -> keep it
   }
-  ctx.bootstrapFiles.push({
-    name: DEFAULT_SLEEP_HANDOFF_FILENAME,
-    path: paths.handoffPath,
-    content: `${HANDOFF_HEADER}${handoff}`,
-    missing: false,
-  });
+  markConsumed(paths, state.generation);
 }
 
 /**
  * True when a scheduled beat (heartbeat / cron targeting the live session) must
  * be skipped because the session is ARMED asleep. No-op (false) unless sleep is
  * enabled for the agent and the live session is currently armed. A beat that
- * comes due during sleep is SKIPPED, never deferred — never queued to fire on
- * wake, which would re-poison the freshly-cleaned context.
+ * comes due during sleep is SKIPPED, never deferred.
  */
 export function isSessionAsleep(
   cfg: OpenClawConfig | undefined,
@@ -78,54 +80,28 @@ export function isSessionAsleep(
 }
 
 /**
- * Register the sleep bootstrap hook. Idempotent AND clear-safe: it unregisters
- * first, so exactly one registration survives, and a caller can safely re-run it
- * after `clearInternalHooks()` (which the gateway startup hook-loader calls).
- * Must be invoked AFTER that clear, or the handler is wiped and handoffs are
- * never injected.
+ * Deterministic system confirmation to post when an agent arms sleep THIS turn,
+ * so the group reliably learns the agent is down (independent of whether the
+ * model remembered to say goodnight). Returns the line to deliver, or undefined
+ * if the session was not just armed. `armedSinceMs` is the turn's start time, so
+ * only a sleep armed during this turn triggers the confirmation.
  */
-export function registerSleepBootstrapHook(): void {
-  unregisterInternalHook("agent:bootstrap", sleepBootstrapHandler);
-  registerInternalHook("agent:bootstrap", sleepBootstrapHandler);
-}
-
-/**
- * Finalize sleep after a run whose transcript has been persisted. Moves a
- * CLAIMED wake bound to this session to CONSUMED (deleting the handoff) — but
- * ONLY when `injectedHandoff` proves the handoff was actually appended to this
- * run's system prompt. This is the safety interlock: if injection did not
- * happen (e.g. the bootstrap hook was missing), the handoff is NOT deleted, so
- * it survives and can re-inject on a later turn. Called at the post-run
- * persistence point, so a consume means injected AND durably written. Idempotent
- * and a no-op when sleep is disabled or this session is not the claimed wake.
- *
- * `injectedHandoff` must come from the run's persisted system-prompt report
- * (SLEEP_HANDOFF.md present with injectedChars > 0), never assumed true.
- */
-export function finalizeSleepAfterRun(params: {
+export function sleepArmConfirmation(params: {
   cfg?: OpenClawConfig;
   sessionKey?: string;
-  sessionId?: string;
-  injectedHandoff: boolean;
-}): void {
-  const { cfg, sessionKey, sessionId, injectedHandoff } = params;
-  if (!sessionKey || !sessionId) {
-    return;
+  armedSinceMs: number;
+}): string | undefined {
+  const { cfg, sessionKey, armedSinceMs } = params;
+  if (!sessionKey || !isSleepableSessionKey(sessionKey)) {
+    return undefined;
   }
   const agentId = resolveAgentIdFromSessionKey(sessionKey);
   if (!resolveSleepConfig(cfg, agentId).enabled) {
-    return;
+    return undefined;
   }
-  const paths = resolveSleepPaths(agentId, sessionKey);
-  const state = readSleepState(paths);
-  if (state?.phase !== "claimed" || state.freshSessionId !== sessionId) {
-    return;
+  const state = readSleepState(resolveSleepPaths(agentId, sessionKey));
+  if (state?.phase === "armed" && state.armedAt >= armedSinceMs) {
+    return "🌙 I'm now asleep — send me a message and I'll wake up.";
   }
-  if (!injectedHandoff) {
-    // Interlock: refuse to consume (and thus delete) a handoff that was never
-    // injected into the model's context. Leave it CLAIMED so a later turn can
-    // still deliver it once the injection path is healthy.
-    return;
-  }
-  markConsumed(paths, state.generation);
+  return undefined;
 }

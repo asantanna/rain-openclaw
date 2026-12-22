@@ -36,10 +36,16 @@ import { isSleepableSessionKey } from "../sleep/sleep-session.js";
 import {
   claimWake,
   markNoticeSent,
+  readHandoff,
   readSleepState,
   resolveSleepPaths,
 } from "../sleep/sleep-state.js";
-import { buildSleepNotice, classifyWakeSender, resolveWakeAction } from "../sleep/sleep-wake.js";
+import {
+  buildSleepNotice,
+  buildWakeInjection,
+  classifyWakeSender,
+  resolveWakeAction,
+} from "../sleep/sleep-wake.js";
 import { normalizeInboundTextNewlines } from "./inbound-text.js";
 import { stripMentions, stripStructuralPrefixes } from "./mentions.js";
 
@@ -151,6 +157,9 @@ export async function initSessionState(params: {
   let forceNewSession = false;
   let forcedSessionId: string | undefined;
   let sleepOutcome: SessionInitResult["sleepOutcome"];
+  // The framed wakeup note to prepend to the first woken user turn (so it
+  // persists in the transcript, surviving a NO_REPLY and later turns).
+  let wakeInjection: string | undefined;
 
   let persistedThinking: string | undefined;
   let persistedVerbose: string | undefined;
@@ -247,6 +256,12 @@ export async function initSessionState(params: {
             forceNewSession = true;
             forcedSessionId = claim.freshSessionId;
             sleepOutcome = { kind: "wake" };
+            // Prepend the handoff to this first woken turn so it lands in the
+            // persisted transcript (durable), not just an ephemeral system prompt.
+            const handoff = readHandoff(sleepPaths);
+            if (handoff) {
+              wakeInjection = buildWakeInjection(handoff, claim.generation);
+            }
           }
           // claim === null: another message already claimed the wake (or it is
           // no longer armed); fall through into the now-fresh session normally.
@@ -442,19 +457,22 @@ export async function initSessionState(params: {
     },
   );
 
+  const resolvedBody = normalizeInboundTextNewlines(
+    bodyStripped ??
+      ctx.BodyForAgent ??
+      ctx.Body ??
+      ctx.CommandBody ??
+      ctx.RawBody ??
+      ctx.BodyForCommands ??
+      "",
+  );
   const sessionCtx: TemplateContext = {
     ...ctx,
     // Keep BodyStripped aligned with Body (best default for agent prompts).
     // RawBody is reserved for command/directive parsing and may omit context.
-    BodyStripped: normalizeInboundTextNewlines(
-      bodyStripped ??
-        ctx.BodyForAgent ??
-        ctx.Body ??
-        ctx.CommandBody ??
-        ctx.RawBody ??
-        ctx.BodyForCommands ??
-        "",
-    ),
+    // On a sleep wake, prepend the self-authored wakeup note so it persists in
+    // the transcript as part of this first turn.
+    BodyStripped: wakeInjection ? `${wakeInjection}${resolvedBody}` : resolvedBody,
     SessionId: sessionId,
     IsNewSession: isNewSession ? "true" : "false",
   };
