@@ -149,6 +149,10 @@ export function createFollowupRunner(params: {
               groupSpace: queued.run.groupSpace,
               senderId: queued.run.senderId,
               relaySourceAgentId: queued.run.relaySourceAgentId,
+              // Owner flag must ride along to the embedded run (and, for the cairn
+              // repeater, out over the bridge to Pi) — without it, owner-only tool
+              // policy and the Pi-side sleep wake-classifier see a non-owner.
+              senderIsOwner: queued.run.senderIsOwner,
               senderName: queued.run.senderName,
               senderUsername: queued.run.senderUsername,
               senderE164: queued.run.senderE164,

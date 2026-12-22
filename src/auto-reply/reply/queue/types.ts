@@ -53,6 +53,9 @@ export type FollowupRun = {
     groupSpace?: string;
     senderId?: string;
     relaySourceAgentId?: string;
+    /** Whether the sender is a configured owner — must survive the queue so the
+     * embedded run (and the cairn-repeater bridge → Pi) sees owner identity. */
+    senderIsOwner?: boolean;
     senderName?: string;
     senderUsername?: string;
     senderE164?: string;

@@ -272,6 +272,10 @@ export async function runAgentTurnWithFallback(params: {
             groupSpace: params.sessionCtx.GroupSpace?.trim() ?? undefined,
             senderId: params.sessionCtx.SenderId?.trim() || undefined,
             relaySourceAgentId: params.sessionCtx.RelaySourceAgentId?.trim() || undefined,
+            // Owner flag must ride along to the embedded run (and, for the cairn
+            // repeater, out over the bridge to Pi) — without it, owner-only tool
+            // policy and the Pi-side sleep wake-classifier see a non-owner.
+            senderIsOwner: params.followupRun.run.senderIsOwner,
             senderName: params.sessionCtx.SenderName?.trim() || undefined,
             senderUsername: params.sessionCtx.SenderUsername?.trim() || undefined,
             senderE164: params.sessionCtx.SenderE164?.trim() || undefined,
