@@ -31,6 +31,15 @@ import { getGlobalHookRunner } from "../../plugins/hook-runner-global.js";
 import { normalizeMainKey } from "../../routing/session-key.js";
 import { normalizeSessionDeliveryFields } from "../../utils/delivery-context.js";
 import { resolveCommandAuthorization } from "../command-auth.js";
+import { resolveSleepConfig } from "../sleep/sleep-config.js";
+import { isSleepableSessionKey } from "../sleep/sleep-session.js";
+import {
+  claimWake,
+  markNoticeSent,
+  readSleepState,
+  resolveSleepPaths,
+} from "../sleep/sleep-state.js";
+import { buildSleepNotice, classifyWakeSender, resolveWakeAction } from "../sleep/sleep-wake.js";
 import { normalizeInboundTextNewlines } from "./inbound-text.js";
 import { stripMentions, stripStructuralPrefixes } from "./mentions.js";
 
@@ -51,6 +60,13 @@ export type SessionInitResult = {
   isGroup: boolean;
   bodyStripped?: string;
   triggerBodyNormalized: string;
+  /**
+   * Sleep wake outcome for this inbound message (undefined unless the sleep
+   * feature is enabled and this session was armed asleep). "wake" means the
+   * session was reset fresh and should run normally; "drop" means the caller
+   * must NOT run the agent — delivering `notice` if present, otherwise nothing.
+   */
+  sleepOutcome?: { kind: "wake" } | { kind: "drop"; notice?: string };
 };
 
 function forkSessionFromParent(params: {
@@ -132,6 +148,9 @@ export async function initSessionState(params: {
   let systemSent = false;
   let abortedLastRun = false;
   let resetTriggered = false;
+  let forceNewSession = false;
+  let forcedSessionId: string | undefined;
+  let sleepOutcome: SessionInitResult["sleepOutcome"];
 
   let persistedThinking: string | undefined;
   let persistedVerbose: string | undefined;
@@ -154,11 +173,12 @@ export async function initSessionState(params: {
   // Use CommandBody/RawBody for reset trigger matching (clean message without structural context).
   const rawBody = commandSource;
   const trimmedBody = rawBody.trim();
-  const resetAuthorized = resolveCommandAuthorization({
+  const commandAuth = resolveCommandAuthorization({
     ctx,
     cfg,
     commandAuthorized,
-  }).isAuthorizedSender;
+  });
+  const resetAuthorized = commandAuth.isAuthorizedSender;
   // Timestamp/message prefixes (e.g. "[Dec 4 17:35] ") are added by the
   // web inbox before we get here. They prevented reset triggers like "/new"
   // from matching, so strip structural wrappers when checking for resets.
@@ -200,6 +220,48 @@ export async function initSessionState(params: {
   sessionKey = resolveSessionKey(sessionScope, sessionCtxForState, mainKey);
   const entry = sessionStore[sessionKey];
   const previousSessionEntry = resetTriggered && entry ? { ...entry } : undefined;
+
+  // --- Sleep wake handling. No-op unless sleep is enabled for this agent AND
+  // this live session is currently ARMED asleep. An explicit reset (/new) takes
+  // precedence, so we skip when isNewSession is already set.
+  if (!isNewSession) {
+    const sleepCfg = resolveSleepConfig(cfg, agentId);
+    if (sleepCfg.enabled && isSleepableSessionKey(sessionKey)) {
+      const sleepPaths = resolveSleepPaths(agentId, sessionKey);
+      const sleepState = readSleepState(sleepPaths);
+      if (sleepState?.phase === "armed") {
+        const sender = classifyWakeSender({
+          senderIsOwner: commandAuth.senderIsOwner,
+          senderId: commandAuth.senderId,
+          teammateAllowlist: sleepCfg.teammateAllowlist,
+        });
+        const action = resolveWakeAction({
+          sender,
+          armedAt: sleepState.armedAt,
+          now: Date.now(),
+          graceMs: sleepCfg.graceMs,
+        });
+        if (action === "wake") {
+          const claim = claimWake(sleepPaths, () => crypto.randomUUID());
+          if (claim) {
+            forceNewSession = true;
+            forcedSessionId = claim.freshSessionId;
+            sleepOutcome = { kind: "wake" };
+          }
+          // claim === null: another message already claimed the wake (or it is
+          // no longer armed); fall through into the now-fresh session normally.
+        } else if (action === "drop-teammate-grace") {
+          const notice = markNoticeSent(sleepPaths)
+            ? buildSleepNotice(sleepCfg.graceMs / 60_000)
+            : undefined;
+          sleepOutcome = { kind: "drop", notice };
+        } else {
+          sleepOutcome = { kind: "drop" };
+        }
+      }
+    }
+  }
+
   const now = Date.now();
   const isThread = resolveThreadFlag({
     sessionKey,
@@ -226,7 +288,7 @@ export async function initSessionState(params: {
     ? evaluateSessionFreshness({ updatedAt: entry.updatedAt, now, policy: resetPolicy }).fresh
     : false;
 
-  if (!isNewSession && freshEntry) {
+  if (!isNewSession && !forceNewSession && freshEntry) {
     sessionId = entry.sessionId;
     systemSent = entry.systemSent ?? false;
     abortedLastRun = entry.abortedLastRun ?? false;
@@ -237,14 +299,14 @@ export async function initSessionState(params: {
     persistedModelOverride = entry.modelOverride;
     persistedProviderOverride = entry.providerOverride;
   } else {
-    sessionId = crypto.randomUUID();
+    sessionId = forcedSessionId ?? crypto.randomUUID();
     isNewSession = true;
     systemSent = false;
     abortedLastRun = false;
-    // When a reset trigger (/new, /reset) starts a new session, carry over
-    // user-set behavior overrides (verbose, thinking, reasoning, ttsAuto)
-    // so the user doesn't have to re-enable them every time.
-    if (resetTriggered && entry) {
+    // When a reset trigger (/new, /reset) or a sleep wake starts a new session,
+    // carry over user-set behavior overrides (verbose, thinking, reasoning,
+    // ttsAuto) so they don't have to be re-enabled every time.
+    if ((resetTriggered || forceNewSession) && entry) {
       persistedThinking = entry.thinkingLevel;
       persistedVerbose = entry.verboseLevel;
       persistedReasoning = entry.reasoningLevel;
@@ -454,5 +516,6 @@ export async function initSessionState(params: {
     isGroup,
     bodyStripped,
     triggerBodyNormalized,
+    sleepOutcome,
   };
 }

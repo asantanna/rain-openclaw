@@ -164,6 +164,14 @@ export async function getReplyFromConfig(
     bodyStripped,
   } = sessionState;
 
+  // Sleep: a message that arrived while asleep and did not qualify to wake the
+  // agent is dropped here — no agent run. A teammate's first ping during the
+  // grace window gets a one-shot courtesy notice; everything else is silent.
+  if (sessionState.sleepOutcome?.kind === "drop") {
+    const notice = sessionState.sleepOutcome.notice;
+    return notice ? { text: notice } : undefined;
+  }
+
   await applyResetModelOverride({
     cfg,
     resetTriggered,
