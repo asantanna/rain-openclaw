@@ -21,6 +21,7 @@ import {
 import { emitDiagnosticEvent, isDiagnosticsEnabled } from "../../infra/diagnostic-events.js";
 import { defaultRuntime } from "../../runtime.js";
 import { estimateUsageCost, resolveModelCostConfig } from "../../utils/usage-format.js";
+import { finalizeSleepAfterRun } from "../sleep/sleep-bootstrap.js";
 import { resolveResponseUsageMode, type VerboseLevel } from "../thinking.js";
 import { runAgentTurnWithFallback } from "./agent-runner-execution.js";
 import {
@@ -397,6 +398,11 @@ export async function runReplyAgent(params: {
       systemPromptReport: runResult.meta.systemPromptReport,
       cliSessionId,
     });
+
+    // Sleep: the woken run's transcript is now durably persisted, so it is safe
+    // to consume the handoff (CLAIMED -> CONSUMED). No-op unless this session is
+    // a freshly-woken sleep. Must come AFTER persistRunSessionUsage.
+    finalizeSleepAfterRun({ cfg, sessionKey, sessionId: followupRun.run.sessionId });
 
     // Warn agent if context usage is approaching compaction thresholds
     if (sessionKey) {

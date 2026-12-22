@@ -7,6 +7,7 @@ import type { startBrowserControlServerIfEnabled } from "./server-browser.js";
 import { resolveAgentWorkspaceDir, resolveDefaultAgentId } from "../agents/agent-scope.js";
 import { registerSkillsChangeListener } from "../agents/skills/refresh.js";
 import { initSubagentRegistry } from "../agents/subagent-registry.js";
+import { registerSleepBootstrapHook } from "../auto-reply/sleep/sleep-bootstrap.js";
 import { type ChannelId, listChannelPlugins } from "../channels/plugins/index.js";
 import { formatCliCommand } from "../cli/command-format.js";
 import { createDefaultDeps } from "../cli/deps.js";
@@ -467,6 +468,11 @@ export async function startGatewayServer(
   });
 
   let heartbeatRunner = startHeartbeatRunner({ cfg: cfgAtStart });
+
+  // Sleep tool: register the handoff-injection bootstrap hook. The handler is a
+  // strict no-op unless sleep is enabled for the agent and its session is a
+  // freshly-woken sleep, so registering it unconditionally is safe.
+  registerSleepBootstrapHook();
 
   void cron.start().catch((err) => logCron.error(`failed to start: ${String(err)}`));
 
