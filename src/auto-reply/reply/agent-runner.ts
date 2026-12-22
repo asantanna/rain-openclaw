@@ -461,11 +461,22 @@ export async function runReplyAgent(params: {
       }
     }
 
+    // Sleep: if the agent armed sleep this turn, the "🌙 asleep" confirmation
+    // must be delivered even when the agent's own reply is empty (NO_REPLY) —
+    // so it is computed here, BEFORE the empty-reply short-circuits below, and
+    // delivered in place of "nothing".
+    const sleepConfirmation = sleepArmConfirmation({
+      cfg,
+      sessionKey,
+      armedSinceMs: turnStartedAt,
+    });
+    const sleepConfirmationPayload = sleepConfirmation ? { text: sleepConfirmation } : undefined;
+
     // Drain any late tool/block deliveries before deciding there's "nothing to send".
     // Otherwise, a late typing trigger (e.g. from a tool callback) can outlive the run and
     // keep the typing indicator stuck.
     if (payloadArray.length === 0) {
-      return finalizeWithFollowup(undefined, queueKey, runFollowupTurn);
+      return finalizeWithFollowup(sleepConfirmationPayload, queueKey, runFollowupTurn);
     }
 
     const payloadResult = buildReplyPayloads({
@@ -488,7 +499,7 @@ export async function runReplyAgent(params: {
     didLogHeartbeatStrip = payloadResult.didLogHeartbeatStrip;
 
     if (replyPayloads.length === 0) {
-      return finalizeWithFollowup(undefined, queueKey, runFollowupTurn);
+      return finalizeWithFollowup(sleepConfirmationPayload, queueKey, runFollowupTurn);
     }
 
     await signalTypingIfNeeded(replyPayloads, typingSignals);
@@ -577,16 +588,10 @@ export async function runReplyAgent(params: {
     if (verboseEnabled && activeIsNewSession) {
       finalPayloads = [{ text: `🧭 New session: ${followupRun.run.sessionId}` }, ...finalPayloads];
     }
-    // Sleep: if the agent armed sleep during this turn, append a deterministic
-    // system confirmation so the group reliably learns it is asleep (independent
-    // of whether the model said goodnight itself).
-    const sleepConfirmation = sleepArmConfirmation({
-      cfg,
-      sessionKey,
-      armedSinceMs: turnStartedAt,
-    });
-    if (sleepConfirmation) {
-      finalPayloads = [...finalPayloads, { text: sleepConfirmation }];
+    // Sleep: append the deterministic "🌙 asleep" confirmation (computed above,
+    // before the empty-reply short-circuits) when the agent also produced a reply.
+    if (sleepConfirmationPayload) {
+      finalPayloads = [...finalPayloads, sleepConfirmationPayload];
     }
     if (responseUsageLine) {
       finalPayloads = appendUsageLine(finalPayloads, responseUsageLine);
