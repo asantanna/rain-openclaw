@@ -147,6 +147,9 @@ describe("sleepArmConfirmation", () => {
     armSleep(paths, "hot");
     const msg = sleepArmConfirmation({ cfg: ENABLED, sessionKey: KEY, armedSinceMs: before });
     expect(msg).toContain("asleep");
+    // Names the sleeper so two agents sleeping within the 60s Telegram
+    // outbound-dedup window produce distinct text (no hash collision).
+    expect(msg).toContain(AGENT);
   });
 
   it("is undefined when sleep was armed BEFORE this turn", () => {

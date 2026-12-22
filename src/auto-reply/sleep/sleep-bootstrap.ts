@@ -101,7 +101,12 @@ export function sleepArmConfirmation(params: {
   }
   const state = readSleepState(resolveSleepPaths(agentId, sessionKey));
   if (state?.phase === "armed" && state.armedAt >= armedSinceMs) {
-    return "🌙 I'm now asleep — send me a message and I'll wake up.";
+    // Name the sleeper so the confirmation is distinct per agent. A fixed
+    // string collides in the 60s Telegram outbound-dedup window when two
+    // agents sleep back-to-back in the same group — the second one's line
+    // gets suppressed as a duplicate (observed 2026-12-21: Rain's eaten
+    // 22s after Tio's). Including agentId keeps each hash unique.
+    return `🌙 ${agentId} is now asleep — send me a message and I'll wake up.`;
   }
   return undefined;
 }
